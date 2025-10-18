@@ -1,5 +1,6 @@
 package ma.emsi.elouafiyasmine.tp0elouafiyasmine.jsf;
 
+import jakarta.annotation.PostConstruct;
 import jakarta.faces.application.FacesMessage;
 import jakarta.faces.context.FacesContext;
 import jakarta.faces.model.SelectItem;
@@ -8,164 +9,149 @@ import jakarta.inject.Inject;
 import jakarta.inject.Named;
 
 import java.io.Serializable;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
+import java.text.Normalizer;
+import java.util.*;
+import java.util.stream.Collectors;
 
-/**
- * Backing bean pour la page JSF index.xhtml.
- * Portée view pour conserver l'état de la conversation qui dure pendant plusieurs requêtes HTTP.
- * La portée view nécessite l'implémentation de Serializable (le backing bean peut être mis en mémoire secondaire).
- */
 @Named
 @ViewScoped
 public class Bb implements Serializable {
+    private static final long serialVersionUID = 1L;
 
-    /**
-     * Rôle "système" que l'on attribuera plus tard à un LLM.
-     * Valeur par défaut que l'utilisateur peut modifier.
-     * Possible d'écrire un nouveau rôle dans la liste déroulante.
-     */
     private String roleSysteme;
-
-    /**
-     * Quand le rôle est choisi par l'utilisateur dans la liste déroulante,
-     * il n'est plus possible de le modifier (voir code de la page JSF), sauf si on veut un nouveau chat.
-     */
     private boolean roleSystemeChangeable = true;
-
-    /**
-     * Liste de tous les rôles de l'API prédéfinis.
-     */
     private List<SelectItem> listeRolesSysteme;
 
-    /**
-     * Dernière question posée par l'utilisateur.
-     */
     private String question;
-    /**
-     * Dernière réponse de l'API OpenAI.
-     */
     private String reponse;
-    /**
-     * La conversation depuis le début.
-     */
     private StringBuilder conversation = new StringBuilder();
 
-    /**
-     * Contexte JSF. Utilisé pour qu'un message d'erreur s'affiche dans le formulaire.
-     */
     @Inject
     private FacesContext facesContext;
 
-    /**
-     * Obligatoire pour un bean CDI (classe gérée par CDI), s'il y a un autre constructeur.
-     */
-    public Bb() {
+    public Bb() {}
+
+    @PostConstruct
+    private void init() {
+        getRolesSysteme();
+        if (listeRolesSysteme != null && !listeRolesSysteme.isEmpty()) {
+            this.roleSysteme = (String) listeRolesSysteme.get(0).getValue();
+        }
     }
 
-    public String getRoleSysteme() {
-        return roleSysteme;
-    }
-
-    public void setRoleSysteme(String roleSysteme) {
-        this.roleSysteme = roleSysteme;
-    }
-
-    public boolean isRoleSystemeChangeable() {
-        return roleSystemeChangeable;
-    }
-
-    public String getQuestion() {
-        return question;
-    }
-
-    public void setQuestion(String question) {
-        this.question = question;
-    }
-
-    public String getReponse() {
-        return reponse;
-    }
+    // Getters/Setters
+    public String getRoleSysteme() { return roleSysteme; }
+    public void setRoleSysteme(String roleSysteme) { this.roleSysteme = roleSysteme; }
+    public boolean isRoleSystemeChangeable() { return roleSystemeChangeable; }
+    public String getQuestion() { return question; }
+    public void setQuestion(String question) { this.question = question; }
+    public String getReponse() { return reponse; }
+    public void setReponse(String reponse) { this.reponse = reponse; }
+    public String getConversation() { return conversation.toString(); }
+    public void setConversation(String conversation) { this.conversation = new StringBuilder(conversation); }
 
     /**
-     * setter indispensable pour le textarea.
-     *
-     * @param reponse la réponse à la question.
-     */
-    public void setReponse(String reponse) {
-        this.reponse = reponse;
-    }
-
-    public String getConversation() {
-        return conversation.toString();
-    }
-
-    public void setConversation(String conversation) {
-        this.conversation = new StringBuilder(conversation);
-    }
-
-    /**
-     * Envoie la question au serveur.
-     * En attendant de l'envoyer à un LLM, le serveur fait un traitement quelconque, juste pour tester :
-     * Le traitement consiste à copier la question en minuscules et à l'entourer avec "||". Le rôle système
-     * est ajouté au début de la première réponse.
-     *
-     * @return null pour rester sur la même page.
+     * Envoi avec TRAITEMENT PERSONNEL:
+     * - ACRO (acronyme)
+     * - INVERSE (ordre des mots inversé)
+     * - MIROIR (chaîne inversée)
      */
     public String envoyer() {
-        if (question == null || question.isBlank()) {
-            // Erreur ! Le formulaire va être réaffiché en réponse à la requête POST, avec un message d'erreur.
-            FacesMessage message = new FacesMessage(FacesMessage.SEVERITY_ERROR,
-                    "Texte question vide", "Il manque le texte de la question");
-            facesContext.addMessage(null, message);
+        String q = (question == null) ? "" : question.trim();
+        if (q.isBlank()) {
+            addError("Texte question vide", "Il manque le texte de la question");
             return null;
         }
-        // Entourer la réponse avec "||".
-        this.reponse = "||";
-        // Si la conversation n'a pas encore commencé, ajouter le rôle système au début de la réponse
+
+        StringBuilder r = new StringBuilder("||");
         if (this.conversation.isEmpty()) {
-            // Ajouter le rôle système au début de la réponse
-            this.reponse += roleSysteme.toUpperCase(Locale.FRENCH) + "\n";
-            // Invalide le bouton pour changer le rôle système
+            String roleHeader = (roleSysteme == null) ? "" : roleSysteme.toUpperCase(Locale.FRENCH);
+            r.append(roleHeader).append("\n");
             this.roleSystemeChangeable = false;
         }
-        this.reponse += question.toLowerCase(Locale.FRENCH) + "||";
-        // La conversation contient l'historique des questions-réponses depuis le début.
-        afficherConversation();
+
+        String corps = traitementPersonnel(q);
+        r.append(corps).append("||");
+        this.reponse = r.toString();
+
+        appendToConversation(q, this.reponse);
         return null;
     }
 
-    /**
-     * Pour un nouveau chat.
-     * Termine la portée view en retournant "index" (la page index.xhtml sera affichée après le traitement
-     * effectué pour construire la réponse) et pas null. null aurait indiqué de rester dans la même page (index.xhtml)
-     * sans changer de vue.
-     * Le fait de changer de vue va faire supprimer l'instance en cours du backing bean par CDI et donc on reprend
-     * tout comme au début puisqu'une nouvelle instance du backing va être utilisée par la page index.xhtml.
-     * @return "index"
-     */
-    public String nouveauChat() {
-        return "index";
+    public String nouveauChat() { return "index"; }
+
+    private void appendToConversation(String q, String r) {
+        this.conversation
+                .append("== User:\n").append(q).append("\n")
+                .append("== Serveur:\n").append(r).append("\n");
     }
 
-    /**
-     * Pour afficher la conversation dans le textArea de la page JSF.
-     */
-    private void afficherConversation() {
-        this.conversation.append("== User:\n").append(question).append("\n== Serveur:\n").append(reponse).append("\n");
+    private void addError(String summary, String detail) {
+        if (facesContext != null) {
+            facesContext.addMessage(null, new FacesMessage(FacesMessage.SEVERITY_ERROR, summary, detail));
+        }
     }
+
+    // ===================== TRAITEMENT PERSONNEL =====================
+    private String traitementPersonnel(String input) {
+        // Normalisation légère (trim + espaces)
+        String cleaned = input.replaceAll("\\s+", " ").trim();
+
+        // ACRO : on enlève diacritiques pour mieux isoler les lettres
+        String noAccents = removeDiacritics(cleaned).toLowerCase(Locale.FRENCH);
+        Set<String> stop = frenchStopwords();
+
+        List<String> words = Arrays.stream(noAccents.split("\\s+"))
+                .filter(w -> w.length() >= 3 && !stop.contains(w))
+                .collect(Collectors.toList());
+
+        String acro = words.stream()
+                .map(w -> String.valueOf(Character.toUpperCase(w.charAt(0))))
+                .collect(Collectors.joining());
+
+        // INVERSE : inverse l'ordre des mots de la question d'origine (en gardant accents)
+        String inverse = reverseWordOrder(cleaned);
+
+        // MIROIR : inverse tous les caractères
+        String miroir = new StringBuilder(cleaned).reverse().toString();
+
+        return "ACRO: " + (acro.isEmpty() ? "(aucune lettre significative)" : acro) + "\n"
+                + "INVERSE: " + inverse + "\n"
+                + "MIROIR: " + miroir;
+    }
+
+    private String reverseWordOrder(String s) {
+        if (s.isBlank()) return s;
+        List<String> parts = Arrays.asList(s.split("\\s+"));
+        Collections.reverse(parts);
+        return String.join(" ", parts);
+    }
+
+    private String removeDiacritics(String s) {
+        String nfd = Normalizer.normalize(s, Normalizer.Form.NFD);
+        return nfd.replaceAll("\\p{M}+", "");
+    }
+
+    private Set<String> frenchStopwords() {
+        // Petit set de stopwords courants (liste courte pour rester “perso” et simple)
+        return new HashSet<>(Arrays.asList(
+                "le","la","les","un","une","des","de","du","au","aux","en","et","ou","a","à","dans",
+                "pour","par","sur","avec","sans","se","ce","cet","cette","ces","est","suis","es","sommes",
+                "etes","êtes","sont","que","qui","quoi","quand","ou","où","comment","pourquoi","mon","ma","mes",
+                "ton","ta","tes","son","sa","ses","notre","nos","votre","vos","leur","leurs","y","d","l","j",
+                "ne","pas","plus","moins","tre","être","ai","as","avons","avez","ont","il","elle","on","nous","vous","ils","elles"
+        ));
+    }
+    // ===============================================================
 
     public List<SelectItem> getRolesSysteme() {
         if (this.listeRolesSysteme == null) {
-            // Génère les rôles de l'API prédéfinis
             this.listeRolesSysteme = new ArrayList<>();
-            // Vous pouvez évidemment écrire ces rôles dans la langue que vous voulez.
+
             String role = """
                     You are a helpful assistant. You help the user to find the information they need.
                     If the user type a question, you answer it.
                     """;
-            // 1er argument : la valeur du rôle, 2ème argument : le libellé du rôle
             this.listeRolesSysteme.add(new SelectItem(role, "Assistant"));
 
             role = """
@@ -183,9 +169,6 @@ public class Bb implements Serializable {
                     """;
             this.listeRolesSysteme.add(new SelectItem(role, "Guide touristique"));
         }
-
         return this.listeRolesSysteme;
     }
-
 }
-
