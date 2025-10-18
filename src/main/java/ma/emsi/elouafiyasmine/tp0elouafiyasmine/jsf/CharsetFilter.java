@@ -15,7 +15,6 @@ public class CharsetFilter implements Filter {
 //        httpServletResponse.setCharacterEncoding("UTF-8");
 
         request.setCharacterEncoding("UTF-8");
-
         chain.doFilter(request, response);
     }
 }
